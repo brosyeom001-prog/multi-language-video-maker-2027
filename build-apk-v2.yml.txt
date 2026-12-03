@@ -1,0 +1,101 @@
+name: Build Multi-Language Video Maker 2027 APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle & Generate Wrapper (if missing)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Ensure gradlew and gradle-wrapper.jar exist
+        run: |
+          if [ ! -f "gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "Generating Gradle wrapper 8.7..."
+            gradle wrapper --gradle-version 8.7
+          fi
+          chmod +x gradlew
+
+      - name: Patch AndroidManifest.xml and MainActivity WebView Settings
+        run: |
+          python3 - << 'EOF'
+          import glob, os, re
+
+          # 1. Ensure INTERNET & ACCESS_NETWORK_STATE permissions in AndroidManifest.xml
+          for manifest in glob.glob("**/AndroidManifest.xml", recursive=True):
+              if "/build/" in manifest:
+                  continue
+              with open(manifest, "r", encoding="utf-8") as f:
+                  xml = f.read()
+              if "android.permission.INTERNET" not in xml:
+                  xml = xml.replace(
+                      "<application",
+                      '    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n\n    <application',
+                      1
+                  )
+              if "android:usesCleartextTraffic" not in xml:
+                  xml = xml.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+              with open(manifest, "w", encoding="utf-8") as f:
+                  f.write(xml)
+              print("Patched manifest:", manifest)
+
+          # 2. Ensure WebView cross-origin, DOM storage, and media playback settings in MainActivity
+          for act in glob.glob("**/MainActivity.*", recursive=True):
+              if "/build/" in act:
+                  continue
+              with open(act, "r", encoding="utf-8") as f:
+                  code = f.read()
+              if "WebView" in code and "allowUniversalAccessFromFileURLs" not in code:
+                  if act.endswith(".kt"):
+                      patch = (
+                          "\n        webView.settings.apply {\n"
+                          "            javaScriptEnabled = true\n"
+                          "            domStorageEnabled = true\n"
+                          "            mediaPlaybackRequiresUserGesture = false\n"
+                          "            allowFileAccess = true\n"
+                          "            allowFileAccessFromFileURLs = true\n"
+                          "            allowUniversalAccessFromFileURLs = true\n"
+                          "        }\n"
+                      )
+                      code = re.sub(r"(webView\.settings\.javaScriptEnabled\s*=\s*true)", r"\1" + patch, code, count=1)
+                  elif act.endswith(".java"):
+                      patch = (
+                          "\n        webView.getSettings().setDomStorageEnabled(true);\n"
+                          "        webView.getSettings().setMediaPlaybackRequiresUserGesture(false);\n"
+                          "        webView.getSettings().setAllowFileAccess(true);\n"
+                          "        webView.getSettings().setAllowFileAccessFromFileURLs(true);\n"
+                          "        webView.getSettings().setAllowUniversalAccessFromFileURLs(true);\n"
+                      )
+                      code = re.sub(r"(webView\.getSettings\(\)\.setJavaScriptEnabled\(true\);)", r"\1" + patch, code, count=1)
+                  with open(act, "w", encoding="utf-8") as f:
+                      f.write(code)
+                  print("Patched MainActivity:", act)
+          EOF
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Multi-Language-Video-Maker-2027-APK
+          path: app/build/outputs/apk/debug/*.apk
