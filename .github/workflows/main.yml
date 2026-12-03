@@ -1,0 +1,245 @@
+name: Build Multi-Language Video Maker 2027 APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Scaffold or Patch Android WebView Project
+        run: |
+          python3 - << 'EOF'
+          import glob, os, re, shutil
+
+          # Locate root index.html (or index-v7.html / index-v6.html) if present
+          html_src = None
+          for cand in ["index.html", "index-v7.html", "index-v6.html", "index-v5.html"]:
+              if os.path.exists(cand):
+                  html_src = cand
+                  break
+
+          # If app/src/main/AndroidManifest.xml does not exist yet, create a complete WebView project
+          if not os.path.exists("app/src/main/AndroidManifest.xml"):
+              os.makedirs("app/src/main/assets", exist_ok=True)
+              os.makedirs("app/src/main/java/com/yeombros/videomaker2027", exist_ok=True)
+
+              with open("settings.gradle", "w", encoding="utf-8") as f:
+                  f.write('''pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "MultiLanguageVideoMaker2027"
+include ':app'
+''')
+
+              with open("build.gradle", "w", encoding="utf-8") as f:
+                  f.write('''plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}
+''')
+
+              with open("gradle.properties", "w", encoding="utf-8") as f:
+                  f.write('''org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+''')
+
+              with open("app/build.gradle", "w", encoding="utf-8") as f:
+                  f.write('''plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.yeombros.videomaker2027'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.yeombros.videomaker2027"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+''')
+
+              with open("app/src/main/AndroidManifest.xml", "w", encoding="utf-8") as f:
+                  f.write('''<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:allowBackup="true"
+        android:label="Multi-Language Video Maker 2027"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+        android:usesCleartextTraffic="true">
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+''')
+
+              with open("app/src/main/java/com/yeombros/videomaker2027/MainActivity.java", "w", encoding="utf-8") as f:
+                  f.write('''package com.yeombros.videomaker2027;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+public class MainActivity extends Activity {
+    private WebView webView;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        webView = new WebView(this);
+        setContentView(webView);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(true);
+        settings.setAllowFileAccessFromFileURLs(true);
+        settings.setAllowUniversalAccessFromFileURLs(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+
+        webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.loadUrl("file:///android_asset/index.html");
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
+''')
+
+          # Copy HTML into app/src/main/assets/index.html if found at repo root
+          if html_src:
+              os.makedirs("app/src/main/assets", exist_ok=True)
+              shutil.copyfile(html_src, "app/src/main/assets/index.html")
+              print("Copied", html_src, "-> app/src/main/assets/index.html")
+
+          # Patch existing manifests & MainActivity files if they already exist
+          for manifest in glob.glob("**/AndroidManifest.xml", recursive=True):
+              if "/build/" in manifest:
+                  continue
+              with open(manifest, "r", encoding="utf-8") as f:
+                  xml = f.read()
+              if "android.permission.INTERNET" not in xml:
+                  xml = xml.replace(
+                      "<application",
+                      '    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n\n    <application',
+                      1
+                  )
+              if "android:usesCleartextTraffic" not in xml:
+                  xml = xml.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+              with open(manifest, "w", encoding="utf-8") as f:
+                  f.write(xml)
+
+          for act in glob.glob("**/MainActivity.*", recursive=True):
+              if "/build/" in act:
+                  continue
+              with open(act, "r", encoding="utf-8") as f:
+                  code = f.read()
+              if "WebView" in code and "allowUniversalAccessFromFileURLs" not in code:
+                  if act.endswith(".kt"):
+                      patch = (
+                          "\n        webView.settings.apply {\n"
+                          "            javaScriptEnabled = true\n"
+                          "            domStorageEnabled = true\n"
+                          "            mediaPlaybackRequiresUserGesture = false\n"
+                          "            allowFileAccess = true\n"
+                          "            allowFileAccessFromFileURLs = true\n"
+                          "            allowUniversalAccessFromFileURLs = true\n"
+                          "        }\n"
+                      )
+                      code = re.sub(r"(webView\.settings\.javaScriptEnabled\s*=\s*true)", r"\1" + patch, code, count=1)
+                  elif act.endswith(".java"):
+                      patch = (
+                          "\n        webView.getSettings().setDomStorageEnabled(true);\n"
+                          "        webView.getSettings().setMediaPlaybackRequiresUserGesture(false);\n"
+                          "        webView.getSettings().setAllowFileAccess(true);\n"
+                          "        webView.getSettings().setAllowFileAccessFromFileURLs(true);\n"
+                          "        webView.getSettings().setAllowUniversalAccessFromFileURLs(true);\n"
+                      )
+                      code = re.sub(r"(webView\.getSettings\(\)\.setJavaScriptEnabled\(true\);)", r"\1" + patch, code, count=1)
+                  with open(act, "w", encoding="utf-8") as f:
+                      f.write(code)
+          EOF
+
+      - name: Generate Gradle Wrapper if missing
+        run: |
+          if [ ! -f "gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            gradle wrapper --gradle-version 8.7
+          fi
+          chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Multi-Language-Video-Maker-2027-APK
+          path: app/build/outputs/apk/debug/*.apk
+          
